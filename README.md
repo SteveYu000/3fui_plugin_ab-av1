@@ -78,7 +78,7 @@ Plugin\
 
 仅在 VMAF 模式下，模型框支持三种方式：
 
-- `Auto` 或留空：由 ab-av1 选择模型。0.12.0 起优先使用 VMAF v1.0.16，按分辨率选择 1080p 或 4K 模型，达到 50 fps 时使用 HFR 变体。新版模型不可用时回退到旧版。[ab-av1 0.12.0 发布说明](https://github.com/alexheretic/ab-av1/releases/tag/v0.12.0)
+- `Auto`：由 ab-av1 选择模型。0.12.0 起优先使用 VMAF v1.0.16，按分辨率选择 1080p 或 4K 模型，达到 50 fps 时使用 HFR 变体。新版模型不可用时回退到旧版。[ab-av1 0.12.0 发布说明](https://github.com/alexheretic/ab-av1/releases/tag/v0.12.0)
 - 内置模型：点击“扫描模型”，或直接输入模型名称，例如 `vmaf_v0.6.1`。
 - 本地模型：点击“本地 JSON”，或输入模型 JSON 的完整路径。
 
