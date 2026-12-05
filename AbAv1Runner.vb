@@ -11,7 +11,7 @@ Imports System.Threading.Tasks
 
 Public NotInheritable Class AbAv1Runner
 
-    Private Shared ReadOnly JsonSupportGate As New SemaphoreSlim(1, 1)
+    Private Shared ReadOnly SearchCapabilitiesGate As New SemaphoreSlim(1, 1)
     Private Shared ReadOnly AnsiEscapeRegex As New Regex(
         "\x1B\[[0-?]*[ -/]*[@-~]",
         RegexOptions.Compiled Or RegexOptions.CultureInvariant)
@@ -25,9 +25,9 @@ Public NotInheritable Class AbAv1Runner
         "\b(?<metric>VMAF|XPSNR)\s+(?<score>-?\d+(?:\.\d+)?)\s+predicted\s+(?:video\s+stream|image)\s+size\s+(?<size>\d+(?:\.\d+)?)\s+(?<unit>[KMGTPE]?i?B)\b",
         RegexOptions.Compiled Or RegexOptions.CultureInvariant Or RegexOptions.IgnoreCase)
 
-    Private Shared _jsonSupportExecutable As String = String.Empty
-    Private Shared _jsonSupportTimestamp As DateTime
-    Private Shared _jsonOutputSupported As Boolean?
+    Private Shared _capabilitiesExecutable As String = String.Empty
+    Private Shared _capabilitiesTimestamp As DateTime
+    Private Shared _searchCapabilities As (JsonOutput As Boolean, ScoreTolerance As Boolean)?
 
     Private ReadOnly _processLock As New Object()
     Private _currentProcess As Process
@@ -95,7 +95,7 @@ Public NotInheritable Class AbAv1Runner
                                                         settings As SearchSettings,
                                                         cancellationToken As CancellationToken) As Task(Of String)
         Dim executable = GetExecutablePath()
-        Dim useJsonOutput = Await SupportsJsonOutputAsync(executable, cancellationToken).ConfigureAwait(False)
+        Dim useJsonOutput = Await GetSearchJsonOutputAsync(executable, settings, cancellationToken).ConfigureAwait(False)
         Dim arguments = profile.BuildSearchArguments(inputPath, settings, useJsonOutput)
         Return FormatCommandLine(executable, arguments)
     End Function
@@ -104,7 +104,7 @@ Public NotInheritable Class AbAv1Runner
                                                                 settings As SearchSettings,
                                                                 cancellationToken As CancellationToken) As Task(Of String)
         Dim executable = GetExecutablePath()
-        Dim useJsonOutput = Await SupportsJsonOutputAsync(executable, cancellationToken).ConfigureAwait(False)
+        Dim useJsonOutput = Await GetSearchJsonOutputAsync(executable, settings, cancellationToken).ConfigureAwait(False)
         Dim arguments = profile.BuildSearchArgumentTemplate(settings, useJsonOutput)
         Return FormatCommandLine(executable, arguments)
     End Function
@@ -114,8 +114,8 @@ Public NotInheritable Class AbAv1Runner
                                                               settings As SampleEncodeSettings,
                                                               cancellationToken As CancellationToken) As Task(Of String)
         Dim executable = GetExecutablePath()
-        Dim useJsonOutput = Await SupportsJsonOutputAsync(executable, cancellationToken).ConfigureAwait(False)
-        Dim arguments = profile.BuildSampleEncodeArguments(inputPath, settings, useJsonOutput)
+        Dim capabilities = Await GetSearchCapabilitiesAsync(executable, cancellationToken).ConfigureAwait(False)
+        Dim arguments = profile.BuildSampleEncodeArguments(inputPath, settings, capabilities.JsonOutput)
         Return FormatCommandLine(executable, arguments)
     End Function
 
@@ -123,8 +123,8 @@ Public NotInheritable Class AbAv1Runner
                                                                       settings As SampleEncodeSettings,
                                                                       cancellationToken As CancellationToken) As Task(Of String)
         Dim executable = GetExecutablePath()
-        Dim useJsonOutput = Await SupportsJsonOutputAsync(executable, cancellationToken).ConfigureAwait(False)
-        Dim arguments = profile.BuildSampleEncodeArgumentTemplate(settings, useJsonOutput)
+        Dim capabilities = Await GetSearchCapabilitiesAsync(executable, cancellationToken).ConfigureAwait(False)
+        Dim arguments = profile.BuildSampleEncodeArgumentTemplate(settings, capabilities.JsonOutput)
         Return FormatCommandLine(executable, arguments)
     End Function
 
@@ -135,7 +135,7 @@ Public NotInheritable Class AbAv1Runner
                                       cancellationToken As CancellationToken) As Task(Of SearchResult)
         Dim executable = GetExecutablePath()
 
-        Dim useJsonOutput = Await SupportsJsonOutputAsync(executable, cancellationToken).ConfigureAwait(False)
+        Dim useJsonOutput = Await GetSearchJsonOutputAsync(executable, settings, cancellationToken).ConfigureAwait(False)
         Dim arguments = profile.BuildSearchArguments(inputPath, settings, useJsonOutput)
         SetCurrentCommandLine(FormatCommandLine(executable, arguments))
 
@@ -201,7 +201,8 @@ Public NotInheritable Class AbAv1Runner
                                              progress As IProgress(Of SearchProgress),
                                              cancellationToken As CancellationToken) As Task(Of SampleEncodeResult)
         Dim executable = GetExecutablePath()
-        Dim useJsonOutput = Await SupportsJsonOutputAsync(executable, cancellationToken).ConfigureAwait(False)
+        Dim capabilities = Await GetSearchCapabilitiesAsync(executable, cancellationToken).ConfigureAwait(False)
+        Dim useJsonOutput = capabilities.JsonOutput
         Dim arguments = profile.BuildSampleEncodeArguments(inputPath, settings, useJsonOutput)
         SetCurrentCommandLine(FormatCommandLine(executable, arguments))
 
@@ -363,29 +364,46 @@ Public NotInheritable Class AbAv1Runner
         End Try
     End Function
 
-    Private Shared Async Function SupportsJsonOutputAsync(executable As String,
-                                                           cancellationToken As CancellationToken) As Task(Of Boolean)
+    Friend Shared Async Function ValidateSearchOptionsAsync(settings As SearchSettings,
+                                                           cancellationToken As CancellationToken) As Task
+        If settings.ScoreTolerance.HasValue Then
+            Await GetSearchJsonOutputAsync(GetExecutablePath(), settings, cancellationToken).ConfigureAwait(False)
+        End If
+    End Function
+
+    Private Shared Async Function GetSearchJsonOutputAsync(executable As String,
+                                                          settings As SearchSettings,
+                                                          cancellationToken As CancellationToken) As Task(Of Boolean)
+        Dim capabilities = Await GetSearchCapabilitiesAsync(executable, cancellationToken).ConfigureAwait(False)
+        If settings.ScoreTolerance.HasValue AndAlso Not capabilities.ScoreTolerance Then
+            Throw New NotSupportedException("分数容差需要 ab-av1 0.12.0 或更新版本。请升级插件目录里的 ab-av1.exe，或将分数容差留空。")
+        End If
+        Return capabilities.JsonOutput
+    End Function
+
+    Private Shared Async Function GetSearchCapabilitiesAsync(executable As String,
+                                                             cancellationToken As CancellationToken) As Task(Of (JsonOutput As Boolean, ScoreTolerance As Boolean))
         Dim timestamp = File.GetLastWriteTimeUtc(executable)
-        Await JsonSupportGate.WaitAsync(cancellationToken).ConfigureAwait(False)
+        Await SearchCapabilitiesGate.WaitAsync(cancellationToken).ConfigureAwait(False)
         Try
-            If _jsonOutputSupported.HasValue AndAlso
-               String.Equals(_jsonSupportExecutable, executable, StringComparison.OrdinalIgnoreCase) AndAlso
-               _jsonSupportTimestamp = timestamp Then
-                Return _jsonOutputSupported.Value
+            If _searchCapabilities.HasValue AndAlso
+               String.Equals(_capabilitiesExecutable, executable, StringComparison.OrdinalIgnoreCase) AndAlso
+               _capabilitiesTimestamp = timestamp Then
+                Return _searchCapabilities.Value
             End If
 
-            Dim supported = Await ProbeJsonOutputAsync(executable, cancellationToken).ConfigureAwait(False)
-            _jsonSupportExecutable = executable
-            _jsonSupportTimestamp = timestamp
-            _jsonOutputSupported = supported
-            Return supported
+            Dim capabilities = Await ProbeSearchCapabilitiesAsync(executable, cancellationToken).ConfigureAwait(False)
+            _capabilitiesExecutable = executable
+            _capabilitiesTimestamp = timestamp
+            _searchCapabilities = capabilities
+            Return capabilities
         Finally
-            JsonSupportGate.Release()
+            SearchCapabilitiesGate.Release()
         End Try
     End Function
 
-    Private Shared Async Function ProbeJsonOutputAsync(executable As String,
-                                                        cancellationToken As CancellationToken) As Task(Of Boolean)
+    Private Shared Async Function ProbeSearchCapabilitiesAsync(executable As String,
+                                                               cancellationToken As CancellationToken) As Task(Of (JsonOutput As Boolean, ScoreTolerance As Boolean))
         Dim startInfo As New ProcessStartInfo With {
             .FileName = executable,
             .WorkingDirectory = PluginEnvironment.PluginDirectory,
@@ -409,8 +427,9 @@ Public NotInheritable Class AbAv1Runner
                 Dim stdout = Await stdoutTask.ConfigureAwait(False)
                 Dim stderr = Await stderrTask.ConfigureAwait(False)
                 Dim helpText = stdout & Environment.NewLine & stderr
-                Return process.ExitCode = 0 AndAlso
-                       helpText.Contains("--stdout-format", StringComparison.Ordinal)
+                If process.ExitCode <> 0 Then Return (False, False)
+                Return (helpText.Contains("--stdout-format", StringComparison.Ordinal),
+                        helpText.Contains("--score-tolerance", StringComparison.Ordinal))
             Catch ex As OperationCanceledException
                 If Not process.HasExited Then process.Kill(entireProcessTree:=True)
                 Throw

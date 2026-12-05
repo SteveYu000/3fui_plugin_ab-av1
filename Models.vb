@@ -34,6 +34,9 @@ Public NotInheritable Class SearchSettings
 
     Public Property Thorough As Boolean
 
+    ''' <summary>允许提前结束搜索的分差。留空采用 ab-av1 的自适应容差，0 关闭该提前结束条件。</summary>
+    Public Property ScoreTolerance As Double?
+
     ''' <summary>
     ''' VMAF 内置模型名称或本地 JSON 路径。留空时完全采用 ab-av1 的自动模型逻辑。
     ''' </summary>
@@ -59,6 +62,14 @@ Public NotInheritable Class SearchSettings
 
         If String.IsNullOrWhiteSpace(SampleDuration) Then
             Throw New ArgumentException("采样时长不能为空。", NameOf(SampleDuration))
+        End If
+
+        If ScoreTolerance.HasValue Then
+            Dim tolerance = ScoreTolerance.Value
+            If Not Double.IsFinite(tolerance) OrElse tolerance < 0 OrElse tolerance > Single.MaxValue Then
+                Throw New ArgumentOutOfRangeException(NameOf(ScoreTolerance), "分数容差必须是 ab-av1 支持的非负有限数字。")
+            End If
+            If Thorough Then Throw New ArgumentException("分数容差与彻底搜索只能选用其中一项。")
         End If
 
         If Metric = QualityMetric.Vmaf Then ValidateVmafModel(VmafModel)

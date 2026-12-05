@@ -35,6 +35,7 @@ Public NotInheritable Class MainPanel
     Private ReadOnly _maxCrf As ModernTextBox
     Private ReadOnly _samples As ModernTextBox
     Private ReadOnly _sampleDuration As ModernTextBox
+    Private ReadOnly _scoreTolerance As ModernTextBox
     Private ReadOnly _thorough As ModernCheckBox
     Private ReadOnly _vmafModel As ModernComboBox
     Private ReadOnly _fileList As UltraDetailListView
@@ -105,18 +106,26 @@ Public NotInheritable Class MainPanel
         _samples = CreateTextBox("留空使用 ab-av1 自动采样")
         _sampleDuration = CreateTextBox("20s")
         _sampleDuration.Text = "20s"
-        _vmafModel = CreateComboBox("留空使用 ab-av1 自动模型；也可直接输入模型名称")
+        _scoreTolerance = CreateTextBox("默认")
+        _vmafModel = CreateComboBox(VmafModelScanner.AutomaticModelOption)
+        _vmafModel.Items.Add(VmafModelScanner.AutomaticModelOption)
+        _vmafModel.SelectedIndex = 0
 
         _thorough = New ModernCheckBox With {
             .AutoScaleMode = AutoScaleMode.Inherit,
             .Text = "彻底搜索",
-            .SubText = "搜索到更贴近目标值",
-            .ForeColor = ColorText,
-            .SubTextForeColor = ColorMuted,
+            .ForeColor = Color.Silver,
+            .BoxSize = 22,
+            .BoxBorderRadius = 5,
+            .BoxBorderSize = 0,
+            .BoxInnerPadding = 6,
+            .BoxTextSpacing = 10,
+            .BoxUncheckedBackColor = ColorControl,
+            .BoxCheckedBackColor = Color.OliveDrab,
             .Checked = False,
             .ClickAnywhere = True,
             .Dock = DockStyle.Fill,
-            .Margin = New Padding(8, 4, 0, 4)
+            .Margin = New Padding(8, 20, 0, 4)
         }
 
         _fileList = CreateFileList()
@@ -183,6 +192,8 @@ Public NotInheritable Class MainPanel
 
         AddHandler _presetPath.LostFocus, AddressOf PresetPathLostFocus
         AddHandler _scoreMetric.SelectedIndexChanged, AddressOf ScoreMetricChanged
+        AddHandler _scoreTolerance.TextChanged, AddressOf SearchPrecisionChanged
+        AddHandler _thorough.CheckedChanged, AddressOf SearchPrecisionChanged
         AddHandler _fileList.SelectedIndexChanged, AddressOf QueueSelectionChanged
         AddHandler _fileList.KeyDown, AddressOf QueueKeyDown
         AddHandler _fileList.MouseUp, AddressOf QueueMouseUp
@@ -358,6 +369,8 @@ Public NotInheritable Class MainPanel
             CreateSearchField("最大 CRF", _maxCrf),
             CreateSearchField("采样数量", _samples),
             CreateSearchField("单段时长", _sampleDuration),
+            CreateSearchField("分数容差", _scoreTolerance,
+                              "需 ab-av1 0.12.0 或更新版本。留空使用默认容差，填 0 关闭按容差提前结束。与彻底搜索二选一。"),
             _thorough
         }
         ConfigureSearchParameterLayout(compact:=False, force:=True)
@@ -374,16 +387,17 @@ Public NotInheritable Class MainPanel
             .PreserveChildBoundsWhenCollapsed = True
         }
         _vmafModelRow.SuspendLayout()
-        _vmafModelRow.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 100))
+        _vmafModelRow.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, LayoutMetrics.VmafModelCaptionWidth))
         _vmafModelRow.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100))
-        _vmafModelRow.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 96))
-        _vmafModelRow.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 96))
+        _vmafModelRow.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, LayoutMetrics.VmafModelActionWidth))
+        _vmafModelRow.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, LayoutMetrics.VmafModelActionWidth))
         _vmafModelRow.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 180))
 
-        Dim modelCaption = CreateSectionHeading("VMAF 模型", String.Empty)
-        modelCaption.AutoSize = False
+        Dim modelCaption = CreateLabel("VMAF 模型", Color.Silver, 13.0F)
+        modelCaption.Dock = DockStyle.Fill
         modelCaption.Margin = New Padding(0, 5, 0, 5)
         modelCaption.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft
+        LayoutMetrics.SetFontSizedInfoTip(modelCaption, VmafModelScanner.AutomaticModelHelp)
         _vmafModelRow.Controls.Add(modelCaption, 0, 0)
         _vmafModel.Margin = New Padding(0, 5, 8, 5)
         _vmafModelRow.Controls.Add(_vmafModel, 1, 0)
@@ -421,34 +435,21 @@ Public NotInheritable Class MainPanel
             _searchParametersLayout.ColumnStyles.Clear()
             _searchParametersLayout.RowStyles.Clear()
 
-            If compact Then
-                _searchParametersLayout.ColumnCount = 4
-                _searchParametersLayout.RowCount = 2
-                For index = 1 To 4
-                    _searchParametersLayout.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 25.0F))
-                Next
-                _searchParametersLayout.RowStyles.Add(New RowStyle(SizeType.Percent, 50.0F))
-                _searchParametersLayout.RowStyles.Add(New RowStyle(SizeType.Percent, 50.0F))
-
-                For index = 0 To 3
-                    _searchParametersLayout.Controls.Add(_searchFields(index), index, 0)
-                Next
-                _searchParametersLayout.Controls.Add(_searchFields(4), 0, 1)
-                _searchParametersLayout.SetColumnSpan(_searchFields(4), 2)
-                _searchParametersLayout.Controls.Add(_searchFields(5), 2, 1)
-                _searchParametersLayout.Controls.Add(_searchFields(6), 3, 1)
-            Else
-                _searchParametersLayout.ColumnCount = 7
-                _searchParametersLayout.RowCount = 1
-                For Each columnWidth As Single In New Single() {12.0F, 12.0F, 12.0F, 12.0F, 22.0F, 14.0F, 16.0F}
-                    _searchParametersLayout.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, columnWidth))
-                Next
-                _searchParametersLayout.RowStyles.Add(New RowStyle(SizeType.Percent, 100.0F))
-                For index = 0 To _searchFields.Length - 1
-                    _searchParametersLayout.Controls.Add(_searchFields(index), index, 0)
-                    _searchParametersLayout.SetColumnSpan(_searchFields(index), 1)
-                Next
-            End If
+            Dim widths = If(compact,
+                            New Single() {25, 25, 25, 25},
+                            New Single() {11, 10, 9, 9, 22, 12, 12, 15})
+            Dim rowCount = If(compact, 2, 1)
+            _searchParametersLayout.ColumnCount = widths.Length
+            _searchParametersLayout.RowCount = rowCount
+            For Each columnWidth As Single In widths
+                _searchParametersLayout.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, columnWidth))
+            Next
+            For row = 1 To rowCount
+                _searchParametersLayout.RowStyles.Add(New RowStyle(SizeType.Percent, 100.0F / rowCount))
+            Next
+            For index = 0 To _searchFields.Length - 1
+                _searchParametersLayout.Controls.Add(_searchFields(index), index Mod widths.Length, index \ widths.Length)
+            Next
         Finally
             _searchParametersLayout.ResumeLayout(False)
         End Try
@@ -650,7 +651,9 @@ Public NotInheritable Class MainPanel
         End While
     End Sub
 
-    Private Shared Function CreateSearchField(caption As String, editor As Control) As Control
+    Private Shared Function CreateSearchField(caption As String,
+                                              editor As Control,
+                                              Optional toolTip As String = Nothing) As Control
         Dim layout As New LayoutGridPanel With {
             .Dock = DockStyle.Fill,
             .ColumnCount = 1,
@@ -665,6 +668,7 @@ Public NotInheritable Class MainPanel
         layout.RowStyles.Add(New RowStyle(SizeType.Absolute, 42))
         Dim label = CreateFieldLabel(caption)
         label.TextAlign = HtmlColorLabel.TextAlignEnum.BottomLeft
+        If toolTip IsNot Nothing Then LayoutMetrics.SetFontSizedInfoTip(label, toolTip)
         layout.Controls.Add(label, 0, 0)
         layout.Controls.Add(editor, 0, 1)
         layout.ResumeLayout(False)
@@ -764,18 +768,23 @@ Public NotInheritable Class MainPanel
         _refreshModelsButton.Enabled = False
         _vmafModelStatus.ForeColor = ColorMuted
         _vmafModelStatus.Text = "正在扫描当前 ffmpeg…"
-        Dim currentText = _vmafModel.Text
-
         Try
             Dim result = Await VmafModelScanner.ScanAsync(_lifetimeCancellation.Token, forceRefresh)
             If IsDisposed Then Return
 
+            Dim currentText = _vmafModel.Text
             _vmafModel.Items.Clear()
+            _vmafModel.Items.Add(VmafModelScanner.AutomaticModelOption)
             For Each model In result.Models
                 _vmafModel.Items.Add(model)
             Next
-            _vmafModel.SelectedIndex = -1
-            _vmafModel.Text = currentText
+            If String.IsNullOrWhiteSpace(currentText) OrElse
+               String.Equals(currentText.Trim(), VmafModelScanner.AutomaticModelOption, StringComparison.OrdinalIgnoreCase) Then
+                _vmafModel.SelectedIndex = 0
+            Else
+                _vmafModel.SelectedIndex = -1
+                _vmafModel.Text = currentText
+            End If
 
             If result.Models.Count > 0 Then
                 _vmafModelStatus.ForeColor = ColorSuccess
@@ -917,6 +926,7 @@ Public NotInheritable Class MainPanel
             End If
 
             SetRunning(True)
+            Await AbAv1Runner.ValidateSearchOptionsAsync(settings, _lifetimeCancellation.Token)
             _schedulerTask = RunQueueAsync(profile, settings, outputDirectory)
             Await _schedulerTask
         Catch ex As OperationCanceledException When _lifetimeCancellation.IsCancellationRequested
@@ -1322,6 +1332,13 @@ Public NotInheritable Class MainPanel
         If Not TryParseNumber(_minCrf.Text, minCrf) Then Throw New FormatException("最小 CRF 不是有效数字。")
         If Not TryParseNumber(_maxCrf.Text, maxCrf) Then Throw New FormatException("最大 CRF 不是有效数字。")
 
+        Dim scoreTolerance As Double?
+        If Not String.IsNullOrWhiteSpace(_scoreTolerance.Text) Then
+            Dim tolerance As Double
+            If Not TryParseNumber(_scoreTolerance.Text, tolerance) Then Throw New FormatException("分数容差不是有效数字。")
+            scoreTolerance = tolerance
+        End If
+
         Dim sampleCount As Integer? = Nothing
         If Not String.IsNullOrWhiteSpace(_samples.Text) Then
             Dim parsed As Integer
@@ -1338,12 +1355,22 @@ Public NotInheritable Class MainPanel
             .MaxCrf = maxCrf,
             .Samples = sampleCount,
             .SampleDuration = _sampleDuration.Text.Trim(),
+            .ScoreTolerance = scoreTolerance,
             .Thorough = _thorough.Checked,
             .VmafModel = _vmafModel.Text.Trim()
         }
         settings.Validate()
         Return settings
     End Function
+
+    Private Sub SearchPrecisionChanged(sender As Object, e As EventArgs)
+        UpdateSearchPrecisionControls()
+    End Sub
+
+    Private Sub UpdateSearchPrecisionControls()
+        _scoreTolerance.Enabled = Not _running AndAlso Not _thorough.Checked
+        _thorough.Enabled = Not _running AndAlso String.IsNullOrWhiteSpace(_scoreTolerance.Text)
+    End Sub
 
     Private Sub SetRunning(value As Boolean)
         _running = value
@@ -1356,7 +1383,7 @@ Public NotInheritable Class MainPanel
         _maxCrf.Enabled = Not value
         _samples.Enabled = Not value
         _sampleDuration.Enabled = Not value
-        _thorough.Enabled = Not value
+        UpdateSearchPrecisionControls()
         Dim useVmaf = GetSelectedMetric() = QualityMetric.Vmaf
         _vmafModel.Enabled = Not value AndAlso useVmaf
         _refreshModelsButton.Enabled = Not value AndAlso useVmaf AndAlso Not _scanningModels

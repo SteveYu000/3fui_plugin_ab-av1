@@ -8,6 +8,10 @@ Imports System.Threading.Tasks
 ''' <summary>使用 FFmpeg 的默认可执行文件搜索规则探测当前 libvmaf 内置模型。</summary>
 Public NotInheritable Class VmafModelScanner
 
+    Friend Const AutomaticModelOption As String = "Auto"
+    Friend Const AutomaticModelHelp As String =
+        "Auto 由 ab-av1 自动选模型。0.12.0 起优先使用 VMAF v1.0.16，按分辨率选择 1080p 或 4K 模型，达到 50 fps 时使用 HFR 变体。新模型不可用时回退到旧模型。"
+
     Private Shared ReadOnly ScanGate As New SemaphoreSlim(1, 1)
     Private Shared _cachedResult As VmafModelScanResult
 

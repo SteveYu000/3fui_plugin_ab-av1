@@ -6,22 +6,33 @@ Imports LakeUI
 
 Friend Module LayoutMetrics
     Public Const BaseDpi As Single = 96.0F
+    Public Const VmafModelCaptionWidth As Integer = 124
+    Public Const VmafModelActionWidth As Integer = 96
 
     Public Function DpiScale(control As Control) As Single
         Return control.DeviceDpi / BaseDpi
     End Function
 
+    Public Sub SetFontSizedInfoTip(label As HtmlColorLabel, toolTip As String)
+        'LakeUI 按行高计算图标直径。换算成当前字号，使图标与文字一起随 DPI 缩放。
+        Dim emSize = label.Font.SizeInPoints * BaseDpi / 72.0F
+        label.InfoIconSizeRatio = emSize / label.Font.GetHeight(BaseDpi)
+        label.ToolTipText = toolTip
+    End Sub
+
     ''' <summary>
     ''' 与 3FUI 原生列表一样，按 DPI 缩放结果列，让文件列占用剩余宽度。
     ''' LakeUI 的列宽使用实际像素，不能直接沿用网格中的逻辑尺寸。
     ''' </summary>
-    Public Sub FitTaskColumns(list As UltraDetailListView, resultWidths As Integer())
+    Public Sub FitTaskColumns(list As UltraDetailListView,
+                              resultWidths As Integer(),
+                              Optional minFileWidth As Integer = 160)
         If list.IsDisposed OrElse list.ClientSize.Width <= 0 OrElse
            list.Columns.Count <> resultWidths.Length + 1 Then Return
 
         Dim scale = DpiScale(list)
         Dim widths = resultWidths.Select(Function(width) CInt(Math.Round(width * scale))).ToArray()
-        Dim fileWidth = Math.Max(CInt(Math.Round(160 * scale)),
+        Dim fileWidth = Math.Max(CInt(Math.Round(minFileWidth * scale)),
                                 list.ClientSize.Width - list.Padding.Horizontal -
                                 CInt(Math.Round(24 * scale)) - widths.Sum())
         If list.Columns(0).Width = fileWidth AndAlso

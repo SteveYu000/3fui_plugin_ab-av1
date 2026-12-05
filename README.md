@@ -28,7 +28,7 @@ Plugin\
 └─ ab-av1.exe
 ```
 
-3. 建议使用最新版 [**ab-av1 0.11.7**](https://github.com/alexheretic/ab-av1/releases/tag/v0.11.7)。旧版本缺少能力时会由 ab-av1 返回明确错误；0.11.7 可使用插件支持的 XPSNR 和结构化 JSON 结果。
+3. 建议使用 ab-av1 0.12.0 或更新版本。CRF 搜索的分数容差需要 0.12.0 起提供的 `--score-tolerance`。[ab-av1 0.12.0 发布说明](https://github.com/alexheretic/ab-av1/releases/tag/v0.12.0)
 4. 确保 `ffmpeg` 可通过 FFmpegFreeUI 的当前目录或系统 `PATH` 正常找到。使用 VMAF 时需包含 `libvmaf`，使用 XPSNR 时需包含 `xpsnr` 滤镜。
 5. 完全退出并重新启动 FFmpegFreeUI。左侧应出现 `AB-AV1`。
 
@@ -36,11 +36,17 @@ Plugin\
 
 1. 在 3FUI 中设置 `libsvtav1`、preset、像素格式、SVT 高级参数、音频、字幕、附件、章节、映射及输出容器，然后保存为 v6 JSON 预设。
 2. 打开 `AB-AV1` 的“CRF 搜索”页，选择该预设和可选的输出目录。
-3. 选择 VMAF 或 XPSNR，设置目标分数、CRF 范围、采样数量、单段时长和彻底搜索；VMAF 模式还可指定模型。
+3. 选择 VMAF 或 XPSNR，设置目标分数、CRF 范围、采样数量和单段时长。VMAF 模式还可指定模型。
 4. 点击“添加媒体”或直接把文件拖进页面；点击“开始搜索队列”。
 5. 每个搜索成功的任务会显示 CRF、指标分数和预测视频大小，并立即加入 3FUI 原生编码队列。
 
-需要只评估某个 CRF 时，切换到“样本编码”页，选择评分指标并输入 CRF，然后添加文件并开始样本队列。该页支持与 CRF 搜索页一致的拖放、停止、暂停/恢复、移除、重置和右键任务操作，但不会改写预设或创建正式编码任务。
+“分数容差”与“彻底搜索”二选一。留空使用 ab-av1 的自适应容差。填写正数后，若结果满足大小限制且分数高于目标、差值小于容差，搜索可以提前结束。填 `0` 关闭按容差提前结束。
+
+## 样本编码
+
+1. 选择 v6 JSON 预设。需要核对采样参数时，可用“复制命令行”查看实际命令模板。
+2. 选择评分指标并设置 CRF、采样数量和单段时长。VMAF 模型与扫描、本地 JSON 按钮同排显示。
+3. 添加或拖入媒体，点列表上方的“开始”。队列显示评分、预测视频流大小和预测编码时长，支持暂停、恢复、停止、重置和右键复制任务命令。样本结果只用于评估。
 
 ## 复制命令行
 
@@ -72,7 +78,7 @@ Plugin\
 
 仅在 VMAF 模式下，模型框支持三种方式：
 
-- 留空：不传 `--vmaf`，完全使用 ab-av1 的自动模型逻辑。
+- `Auto` 或留空：由 ab-av1 选择模型。0.12.0 起优先使用 VMAF v1.0.16，按分辨率选择 1080p 或 4K 模型，达到 50 fps 时使用 HFR 变体。新版模型不可用时回退到旧版。[ab-av1 0.12.0 发布说明](https://github.com/alexheretic/ab-av1/releases/tag/v0.12.0)
 - 内置模型：点击“扫描模型”，或直接输入模型名称，例如 `vmaf_v0.6.1`。
 - 本地模型：点击“本地 JSON”，或输入模型 JSON 的完整路径。
 
@@ -119,7 +125,7 @@ dotnet restore .\FFmpegFreeUI.AbAv1.vbproj
 dotnet build .\FFmpegFreeUI.AbAv1.vbproj -c Release --no-restore
 ```
 
-布局回归检查覆盖两个页面、评分指标切换、大小窗口及反复跨过换行断点；不显示窗口、不启动编码任务、不修改系统显示设置。分别检查 100% 的控件几何布局和当前显示器的实际 DPI：
+回归检查覆盖两个页面的 DPI 布局、任务按钮换行、模型控件对齐和分数容差命令。分别检查 100% 的控件布局和当前显示器的实际 DPI。
 
 ```powershell
 dotnet run --project .\tests\LayoutRegression\LayoutRegression.csproj -c Release -- --100
@@ -132,7 +138,7 @@ dotnet run --project .\tests\LayoutRegression\LayoutRegression.csproj -c Release
 - 3FUI 内置缩放、裁剪、帧率转换、插帧、降噪、锐化、字幕烧录、色彩转换、帧服务器、剪辑区间等尚未等价映射给 ab-av1；检测到这些设置时会拒绝搜索，避免采样处理链与最终编码不一致。
 - 自定义视频滤镜通过 `--vfilter` 传入；改变尺寸、时间轴或帧率的复杂滤镜仍需人工核对。
 - ab-av1 的预测大小仅指视频流，最终文件还会包含音频、字幕和附件。
-- 推荐以 ab-av1 0.11.7 为运行基线；插件仍保留对不支持 JSON 输出的旧版本的人类可读结果回退解析，但新版功能以 0.11.7 的命令行与 NDJSON 格式验证。
+- 旧版 ab-av1 可在分数容差留空时使用。插件会探测 JSON 输出能力，并在旧版缺少 JSON 输出时解析文本结果。
 - 暂停/恢复进程树使用 Windows 进程接口，因此插件仅面向 Windows。
 
 ## 许可证

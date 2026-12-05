@@ -25,6 +25,9 @@ Friend NotInheritable Class SampleEncodePanel
     Private Shared ReadOnly ColorWarning As Color = Color.FromArgb(232, 177, 74)
     Private Shared ReadOnly ColorDanger As Color = Color.FromArgb(235, 93, 93)
     Private Const ProgressRenderIntervalMilliseconds As Integer = 80
+    Private Const SettingsRowHeight As Single = 62.0F
+    Private Const ModelRowHeight As Single = 42.0F
+    Private Const ToolbarRowHeight As Integer = 42
 
     Private ReadOnly _presetPath As ModernTextBox
     Private ReadOnly _scoreMetric As ModernComboBox
@@ -33,7 +36,6 @@ Friend NotInheritable Class SampleEncodePanel
     Private ReadOnly _sampleDuration As ModernTextBox
     Private ReadOnly _vmafModel As ModernComboBox
     Private ReadOnly _fileList As UltraDetailListView
-    Private ReadOnly _presetSummary As HtmlColorLabel
     Private ReadOnly _environmentStatus As HtmlColorLabel
     Private ReadOnly _vmafModelStatus As HtmlColorLabel
     Private ReadOnly _status As HtmlColorLabel
@@ -46,12 +48,14 @@ Friend NotInheritable Class SampleEncodePanel
     Private ReadOnly _resetButton As ModernButton
     Private ReadOnly _refreshModelsButton As ModernButton
     Private ReadOnly _browseModelButton As ModernButton
+    Private ReadOnly _browsePresetButton As ModernButton
     Private ReadOnly _copyCommandLineButton As ModernButton
     Private ReadOnly _taskContextMenu As ModernContextMenu
     Private ReadOnly _progressRenderTimer As System.Windows.Forms.Timer
     Private ReadOnly _detailFont As Font
     Private _vmafModelRow As LayoutGridPanel
     Private _modelRowStyle As RowStyle
+    Private _settingsSectionRowStyle As RowStyle
 
     Private ReadOnly _items As New List(Of SampleQueueFileItem)()
     Private ReadOnly _lifetimeCancellation As New CancellationTokenSource()
@@ -81,16 +85,17 @@ Friend NotInheritable Class SampleEncodePanel
         _scoreMetric = CreateMetricComboBox()
         _crf = CreateTextBox("要评估的 CRF")
         _crf.Text = "30"
-        _samples = CreateTextBox("留空使用 ab-av1 自动采样")
+        _samples = CreateTextBox("留空自动采样")
         _sampleDuration = CreateTextBox("20s")
         _sampleDuration.Text = "20s"
-        _vmafModel = CreateComboBox("留空使用 ab-av1 自动模型；也可直接输入模型名称")
+        _vmafModel = CreateComboBox(VmafModelScanner.AutomaticModelOption)
+        _vmafModel.Items.Add(VmafModelScanner.AutomaticModelOption)
+        _vmafModel.SelectedIndex = 0
 
         _fileList = CreateFileList()
         _fileList.AllowDrop = True
-        _presetSummary = CreateLabel("尚未读取预设", ColorMuted, 9.0F)
         _environmentStatus = CreateLabel(String.Empty, ColorMuted, 9.0F)
-        _vmafModelStatus = CreateLabel("等待扫描当前 ffmpeg", ColorMuted, 8.5F)
+        _vmafModelStatus = CreateLabel("待扫描", ColorMuted, 8.5F)
         _status = CreateLabel("就绪", ColorMuted, 9.0F)
 
         _progressRing = New ProgressRing With {
@@ -99,7 +104,7 @@ Friend NotInheritable Class SampleEncodePanel
             .RingColor = ColorAccent,
             .AutoStart = False,
             .Visible = False,
-            .Margin = New Padding(2, 14, 6, 14)
+            .Margin = New Padding(2, 8, 6, 8)
         }
 
         _addFilesButton = CreateButton("添加媒体", AddressOf AddFiles)
@@ -109,8 +114,9 @@ Friend NotInheritable Class SampleEncodePanel
         _resetButton = CreateButton("重置状态", AddressOf ResetTasks)
         _refreshModelsButton = CreateButton("扫描模型", AddressOf RefreshModels)
         _browseModelButton = CreateButton("本地 JSON", AddressOf BrowseVmafModel)
+        _browsePresetButton = CreateButton("选择预设", AddressOf BrowsePreset)
         _copyCommandLineButton = CreateButton("复制命令行", AddressOf CopyCommandLineTemplate)
-        _startButton = CreateButton("开始样本队列", AddressOf StartQueue, accent:=True)
+        _startButton = CreateButton("开始", AddressOf StartQueue, accent:=True)
         _taskContextMenu = CreateTaskContextMenu()
         _progressRenderTimer = New System.Windows.Forms.Timer With {
             .Interval = ProgressRenderIntervalMilliseconds
@@ -120,7 +126,6 @@ Friend NotInheritable Class SampleEncodePanel
         Dim root = BuildLayout()
         Controls.Add(root)
 
-        AddHandler _presetPath.LostFocus, AddressOf PresetPathLostFocus
         AddHandler _scoreMetric.SelectedIndexChanged, AddressOf ScoreMetricChanged
         AddHandler _fileList.SelectedIndexChanged, AddressOf QueueSelectionChanged
         AddHandler _fileList.KeyDown, AddressOf QueueKeyDown
@@ -135,7 +140,6 @@ Friend NotInheritable Class SampleEncodePanel
 
         _presetPath.Text = PluginEnvironment.FindDefaultPreset()
         RefreshEnvironmentStatus()
-        RefreshPresetSummary()
         UpdateScoreMetricUi()
         RefreshActionButtons()
         '绑定页面由标签控件按需加入控件树，因此必须有自己的 DPI 缩放基准。
@@ -172,20 +176,14 @@ Friend NotInheritable Class SampleEncodePanel
     End Sub
 
     Private Function BuildLayout() As Control
-        Dim root As New LayoutGridPanel With {
-            .Dock = DockStyle.Fill,
-            .ColumnCount = 1,
-            .RowCount = 4,
-            .Margin = Padding.Empty,
-            .Padding = Padding.Empty,
-            .BackColor = Color.Transparent
-        }
+        Dim root As New LayoutGridPanel With {.Dock = DockStyle.Fill, .RowCount = 4}
         root.SuspendLayout()
-        root.RowStyles.Add(New RowStyle(SizeType.Absolute, 106))
-        root.RowStyles.Add(New RowStyle(SizeType.AutoSize))
-        root.RowStyles.Add(New RowStyle(SizeType.Percent, 100))
         root.RowStyles.Add(New RowStyle(SizeType.Absolute, 52))
-        root.Controls.Add(BuildPathSection(), 0, 0)
+        _settingsSectionRowStyle = New RowStyle(SizeType.Absolute, SettingsRowHeight + ModelRowHeight)
+        root.RowStyles.Add(_settingsSectionRowStyle)
+        root.RowStyles.Add(New RowStyle(SizeType.Percent, 100))
+        root.RowStyles.Add(New RowStyle(SizeType.Absolute, 40))
+        root.Controls.Add(BuildPresetBar(), 0, 0)
         root.Controls.Add(BuildSettingsSection(), 0, 1)
         root.Controls.Add(BuildFileSection(), 0, 2)
         root.Controls.Add(BuildFooter(), 0, 3)
@@ -193,127 +191,77 @@ Friend NotInheritable Class SampleEncodePanel
         Return root
     End Function
 
-    Private Function BuildPathSection() As Control
+    Private Function BuildPresetBar() As Control
         Dim layout As New LayoutGridPanel With {
             .Dock = DockStyle.Fill,
-            .ColumnCount = 5,
-            .RowCount = 3,
-            .Padding = Padding.Empty,
-            .BackColor = Color.Transparent
+            .ColumnCount = 3,
+            .Padding = New Padding(0, 0, 0, 10)
         }
         layout.SuspendLayout()
         layout.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 108))
-        layout.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 8))
         layout.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100))
-        layout.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 8))
         layout.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 120))
-        layout.RowStyles.Add(New RowStyle(SizeType.Absolute, 32))
-        layout.RowStyles.Add(New RowStyle(SizeType.Absolute, 42))
-        layout.RowStyles.Add(New RowStyle(SizeType.Absolute, 28))
-
-        Dim topBar As New LayoutGridPanel With {
-            .Dock = DockStyle.Fill,
-            .ColumnCount = 2,
-            .RowCount = 1,
-            .Margin = Padding.Empty,
-            .Padding = Padding.Empty,
-            .BackColor = Color.Transparent
-        }
-        topBar.SuspendLayout()
-        topBar.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 72))
-        topBar.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 28))
-        topBar.Controls.Add(
-            CreateSectionHeading("AB-AV1 样本编码", "用指定 CRF 评估样本质量与完整编码预测，不加入正式编码队列"),
-            0,
-            0)
-        _environmentStatus.Dock = DockStyle.Fill
-        _environmentStatus.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleRight
-        topBar.Controls.Add(_environmentStatus, 1, 0)
-        topBar.ResumeLayout(False)
-        layout.Controls.Add(topBar, 0, 0)
-        layout.SetColumnSpan(topBar, 5)
-
-        Dim browsePresetButton = CreateButton("选择预设", AddressOf BrowsePreset)
-        browsePresetButton.Dock = DockStyle.Fill
-        browsePresetButton.Margin = New Padding(0, 5, 8, 5)
-        layout.Controls.Add(browsePresetButton, 0, 1)
-        layout.Controls.Add(_presetPath, 2, 1)
+        _browsePresetButton.Dock = DockStyle.Fill
+        _presetPath.Margin = New Padding(0, 5, 8, 5)
         _copyCommandLineButton.Dock = DockStyle.Fill
         _copyCommandLineButton.Margin = New Padding(0, 5, 0, 5)
-        layout.Controls.Add(_copyCommandLineButton, 4, 1)
-
-        Dim summaryCaption = CreateLabel("当前预设", ColorMuted, 9.5F)
-        summaryCaption.Dock = DockStyle.Fill
-        summaryCaption.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft
-        layout.Controls.Add(summaryCaption, 0, 2)
-        _presetSummary.Dock = DockStyle.Fill
-        _presetSummary.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft
-        layout.Controls.Add(_presetSummary, 2, 2)
-        layout.SetColumnSpan(_presetSummary, 3)
+        layout.Controls.Add(_browsePresetButton, 0, 0)
+        layout.Controls.Add(_presetPath, 1, 0)
+        layout.Controls.Add(_copyCommandLineButton, 2, 0)
         layout.ResumeLayout(False)
         Return layout
     End Function
 
     Private Function BuildSettingsSection() As Control
+        Dim layout As New LayoutGridPanel With {.Dock = DockStyle.Fill, .ColumnCount = 4, .RowCount = 2}
+        layout.SuspendLayout()
+        For Each columnWidth As Single In New Single() {19, 16, 37, 28}
+            layout.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, columnWidth))
+        Next
+        layout.RowStyles.Add(New RowStyle(SizeType.Absolute, SettingsRowHeight))
+        _modelRowStyle = New RowStyle(SizeType.Absolute, ModelRowHeight)
+        layout.RowStyles.Add(_modelRowStyle)
+
+        layout.Controls.Add(CreateSettingsField("评分指标", _scoreMetric, 8), 0, 0)
+        layout.Controls.Add(CreateSettingsField("CRF", _crf, 8), 1, 0)
+        layout.Controls.Add(CreateSettingsField("采样数量", _samples, 8), 2, 0)
+        layout.Controls.Add(CreateSettingsField("单段时长", _sampleDuration), 3, 0)
+        _vmafModelRow = BuildVmafModelRow()
+        layout.Controls.Add(_vmafModelRow, 0, 1)
+        layout.SetColumnSpan(_vmafModelRow, 4)
+        layout.ResumeLayout(False)
+        Return layout
+    End Function
+
+    Private Function BuildVmafModelRow() As LayoutGridPanel
         Dim layout As New LayoutGridPanel With {
             .Dock = DockStyle.Fill,
-            .ColumnCount = 4,
-            .RowCount = 3,
-            .Padding = New Padding(0, 10, 0, 10),
-            .BackColor = Color.Transparent
-        }
-        layout.SuspendLayout()
-        layout.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 18.0F))
-        layout.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 18.0F))
-        layout.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 36.0F))
-        layout.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 28.0F))
-        layout.RowStyles.Add(New RowStyle(SizeType.Absolute, 32))
-        layout.RowStyles.Add(New RowStyle(SizeType.Absolute, 66))
-        layout.RowStyles.Add(New RowStyle(SizeType.Absolute, 56))
-        _modelRowStyle = layout.RowStyles(2)
-
-        Dim heading = CreateSectionHeading("样本参数", "指定 CRF、评分指标和采样方式；每个文件独立生成预测结果")
-        layout.Controls.Add(heading, 0, 0)
-        layout.SetColumnSpan(heading, 4)
-        layout.Controls.Add(CreateSettingsField("评分指标", _scoreMetric), 0, 1)
-        layout.Controls.Add(CreateSettingsField("CRF", _crf), 1, 1)
-        layout.Controls.Add(CreateSettingsField("采样数量", _samples), 2, 1)
-        layout.Controls.Add(CreateSettingsField("单段时长", _sampleDuration), 3, 1)
-
-        _vmafModelRow = New LayoutGridPanel With {
-            .Dock = DockStyle.Fill,
             .ColumnCount = 5,
-            .RowCount = 1,
-            .Margin = Padding.Empty,
-            .Padding = New Padding(0, 10, 0, 4),
-            .BackColor = Color.Transparent,
             .PreserveChildBoundsWhenCollapsed = True
         }
-        _vmafModelRow.SuspendLayout()
-        _vmafModelRow.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 100))
-        _vmafModelRow.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100))
-        _vmafModelRow.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 96))
-        _vmafModelRow.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 96))
-        _vmafModelRow.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 180))
-        Dim modelCaption = CreateSectionHeading("VMAF 模型", String.Empty)
-        modelCaption.AutoSize = False
-        modelCaption.Margin = New Padding(0, 5, 0, 5)
+        layout.SuspendLayout()
+        layout.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, LayoutMetrics.VmafModelCaptionWidth))
+        layout.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100))
+        layout.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, LayoutMetrics.VmafModelActionWidth))
+        layout.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, LayoutMetrics.VmafModelActionWidth))
+        layout.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 152))
+        Dim modelCaption = CreateLabel("VMAF 模型", Color.Silver, 13.0F)
+        modelCaption.Dock = DockStyle.Fill
+        modelCaption.Margin = Padding.Empty
         modelCaption.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft
-        _vmafModelRow.Controls.Add(modelCaption, 0, 0)
-        _vmafModel.Margin = New Padding(0, 5, 8, 5)
-        _vmafModelRow.Controls.Add(_vmafModel, 1, 0)
+        LayoutMetrics.SetFontSizedInfoTip(modelCaption, VmafModelScanner.AutomaticModelHelp)
+        _vmafModel.Margin = New Padding(0, 5, 6, 5)
         _refreshModelsButton.Dock = DockStyle.Fill
+        _refreshModelsButton.Margin = New Padding(0, 5, 6, 5)
         _browseModelButton.Dock = DockStyle.Fill
-        _refreshModelsButton.Margin = New Padding(0, 5, 8, 5)
-        _browseModelButton.Margin = New Padding(0, 5, 8, 5)
-        _vmafModelRow.Controls.Add(_refreshModelsButton, 2, 0)
-        _vmafModelRow.Controls.Add(_browseModelButton, 3, 0)
+        _browseModelButton.Margin = New Padding(0, 5, 6, 5)
         _vmafModelStatus.Dock = DockStyle.Fill
         _vmafModelStatus.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft
-        _vmafModelRow.Controls.Add(_vmafModelStatus, 4, 0)
-        _vmafModelRow.ResumeLayout(False)
-        layout.Controls.Add(_vmafModelRow, 0, 2)
-        layout.SetColumnSpan(_vmafModelRow, 4)
+        layout.Controls.Add(modelCaption, 0, 0)
+        layout.Controls.Add(_vmafModel, 1, 0)
+        layout.Controls.Add(_refreshModelsButton, 2, 0)
+        layout.Controls.Add(_browseModelButton, 3, 0)
+        layout.Controls.Add(_vmafModelStatus, 4, 0)
         layout.ResumeLayout(False)
         Return layout
     End Function
@@ -321,78 +269,102 @@ Friend NotInheritable Class SampleEncodePanel
     Private Function BuildFileSection() As Control
         Dim layout As New LayoutGridPanel With {
             .Dock = DockStyle.Fill,
-            .ColumnCount = 1,
-            .RowCount = 3,
-            .Padding = New Padding(0, 0, 0, 8),
-            .BackColor = Color.Transparent
+            .RowCount = 2,
+            .Padding = New Padding(0, 10, 0, 4)
         }
         layout.SuspendLayout()
-        layout.RowStyles.Add(New RowStyle(SizeType.Absolute, 32))
-        layout.RowStyles.Add(New RowStyle(SizeType.Absolute, 44))
+        Dim toolbarRow As New RowStyle(SizeType.Absolute, ToolbarRowHeight)
+        layout.RowStyles.Add(toolbarRow)
         layout.RowStyles.Add(New RowStyle(SizeType.Percent, 100))
-        layout.Controls.Add(
-            CreateSectionHeading("样本任务", "运行中仍可拖入或添加文件；新任务会进入当前等待队列"),
-            0,
-            0)
 
-        Dim toolbar As New LayoutFlowPanel With {
-            .Dock = DockStyle.Fill,
-            .FlowDirection = ModernPanel.FlowDirectionEnum.LeftToRight,
-            .WrapContents = False,
-            .BackColor = Color.Transparent,
-            .Margin = Padding.Empty
-        }
+        Const buttonGap As Integer = 8
+        Dim fileWidths = {100, 76}
+        Dim executionWidths = {86, 106, 76, 94}
+        Dim fileGroupWidth = fileWidths.Sum() + buttonGap * (fileWidths.Length - 1) + 18
+        Dim executionGroupWidth = executionWidths.Sum() + buttonGap * (executionWidths.Length - 1)
+
+        Dim toolbar As New LayoutGridPanel With {.Dock = DockStyle.Fill, .ColumnCount = 2}
         toolbar.SuspendLayout()
-        For Each button In {_addFilesButton, _stopButton, _pauseResumeButton, _removeButton, _resetButton}
-            button.Size = New Size(100, 32)
-            button.Margin = New Padding(0, 6, 8, 6)
-            toolbar.Controls.Add(button)
-        Next
-        Dim hint = CreateLabel("选择任务后操作；未选择时【停止/暂停】作用于当前任务", ColorMuted, 9.0F)
-        hint.AutoSize = True
-        hint.Margin = New Padding(8, 12, 0, 0)
-        toolbar.Controls.Add(hint)
+        Dim fileColumn As New ColumnStyle(SizeType.Absolute, fileGroupWidth)
+        toolbar.ColumnStyles.Add(fileColumn)
+        toolbar.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100))
+        toolbar.RowStyles.Add(New RowStyle(SizeType.Absolute, ToolbarRowHeight))
+        toolbar.RowStyles.Add(New RowStyle(SizeType.Absolute, ToolbarRowHeight))
+        Dim fileActions = BuildButtonGroup({_addFilesButton, _removeButton}, fileWidths, buttonGap)
+        Dim queueActions = BuildButtonGroup({_startButton, _pauseResumeButton, _stopButton, _resetButton}, executionWidths, buttonGap)
+        toolbar.Controls.Add(fileActions, 0, 0)
+        toolbar.Controls.Add(queueActions, 1, 0)
         toolbar.ResumeLayout(False)
-        layout.Controls.Add(toolbar, 0, 1)
-        layout.Controls.Add(_fileList, 0, 2)
+        Dim arrangeToolbar As EventHandler =
+            Sub(sender, e)
+                Dim compact = ClientSize.Width < (fileGroupWidth + executionGroupWidth) * LayoutMetrics.DpiScale(Me)
+                Dim rows = If(compact, 2, 1)
+                If toolbar.RowCount = rows Then Return
+                toolbar.SuspendLayout()
+                Try
+                    toolbar.RowCount = rows
+                    toolbar.ColumnCount = If(compact, 1, 2)
+                    fileColumn.SizeType = If(compact, SizeType.Percent, SizeType.Absolute)
+                    fileColumn.Width = If(compact, 100, fileGroupWidth)
+                    '只移动现有单元格，保持任务按钮的背景资源和 DPI 基准。
+                    toolbar.Controls.Add(queueActions, If(compact, 0, 1), If(compact, 1, 0))
+                    toolbarRow.Height = ToolbarRowHeight * rows
+                Finally
+                    toolbar.ResumeLayout(True)
+                End Try
+                layout.PerformLayout()
+            End Sub
+        AddHandler ClientSizeChanged, arrangeToolbar
+        AddHandler DpiChangedAfterParent, arrangeToolbar
+        layout.Controls.Add(toolbar, 0, 0)
+        layout.Controls.Add(_fileList, 0, 1)
         layout.ResumeLayout(False)
         Return layout
+    End Function
+
+    Private Shared Function BuildButtonGroup(buttons As ModernButton(),
+                                             widths As Integer(),
+                                             gap As Integer) As LayoutGridPanel
+        Dim group As New LayoutGridPanel With {.Dock = DockStyle.Fill, .ColumnCount = buttons.Length}
+        group.SuspendLayout()
+        For index = 0 To buttons.Length - 1
+            Dim trailingGap = If(index = buttons.Length - 1, 0, gap)
+            group.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, widths(index) + trailingGap))
+            Dim button = buttons(index)
+            button.Dock = DockStyle.Fill
+            button.Margin = New Padding(0, 5, trailingGap, 5)
+            group.Controls.Add(button, index, 0)
+        Next
+        group.ResumeLayout(False)
+        Return group
     End Function
 
     Private Function BuildFooter() As Control
-        Dim layout As New LayoutGridPanel With {
-            .Dock = DockStyle.Fill,
-            .ColumnCount = 3,
-            .RowCount = 1,
-            .BackColor = Color.Transparent,
-            .Margin = Padding.Empty
-        }
+        Dim layout As New LayoutGridPanel With {.Dock = DockStyle.Fill, .ColumnCount = 3}
         layout.SuspendLayout()
         layout.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 32))
         layout.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100))
-        layout.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 180))
+        layout.ColumnStyles.Add(New ColumnStyle(SizeType.Absolute, 222))
         _status.Dock = DockStyle.Fill
         _status.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft
-        _startButton.Dock = DockStyle.Fill
-        _startButton.Margin = New Padding(0, 8, 0, 8)
+        _environmentStatus.Dock = DockStyle.Fill
+        _environmentStatus.TextAlign = HtmlColorLabel.TextAlignEnum.MiddleRight
         layout.Controls.Add(_progressRing, 0, 0)
         layout.Controls.Add(_status, 1, 0)
-        layout.Controls.Add(_startButton, 2, 0)
+        layout.Controls.Add(_environmentStatus, 2, 0)
         layout.ResumeLayout(False)
         Return layout
     End Function
 
-    Private Shared Function CreateSettingsField(caption As String, editor As Control) As Control
+    Private Shared Function CreateSettingsField(caption As String,
+                                                 editor As Control,
+                                                 Optional rightGap As Integer = 0) As Control
         Dim layout As New LayoutGridPanel With {
             .Dock = DockStyle.Fill,
-            .ColumnCount = 1,
             .RowCount = 2,
-            .BackColor = Color.Transparent,
-            .Margin = New Padding(0, 0, 8, 0),
-            .Padding = Padding.Empty
+            .Margin = New Padding(0, 0, rightGap, 0)
         }
         layout.SuspendLayout()
-        layout.ColumnStyles.Add(New ColumnStyle(SizeType.Percent, 100.0F))
         layout.RowStyles.Add(New RowStyle(SizeType.Absolute, 20))
         layout.RowStyles.Add(New RowStyle(SizeType.Absolute, 42))
         Dim label = CreateFieldLabel(caption)
@@ -413,21 +385,6 @@ Friend NotInheritable Class SampleEncodePanel
         End If
     End Sub
 
-    Private Sub RefreshPresetSummary()
-        Try
-            Dim profile = PresetProfile.Load(_presetPath.Text)
-            _presetSummary.ForeColor = ColorSuccess
-            _presetSummary.Text = profile.GetSummary()
-        Catch ex As Exception
-            _presetSummary.ForeColor = ColorDanger
-            _presetSummary.Text = CompactMessage(ex.Message)
-        End Try
-    End Sub
-
-    Private Sub PresetPathLostFocus(sender As Object, e As EventArgs)
-        RefreshPresetSummary()
-    End Sub
-
     Private Sub BrowsePreset(sender As Object, e As EventArgs)
         If _running Then Return
         Using dialog As New OpenFileDialog With {
@@ -446,7 +403,6 @@ Friend NotInheritable Class SampleEncodePanel
             End If
             If dialog.ShowDialog(FindForm()) = DialogResult.OK Then
                 _presetPath.Text = dialog.FileName
-                RefreshPresetSummary()
             End If
         End Using
     End Sub
@@ -482,7 +438,9 @@ Friend NotInheritable Class SampleEncodePanel
     Private Sub UpdateScoreMetricUi()
         If _vmafModelRow Is Nothing OrElse _modelRowStyle Is Nothing Then Return
         Dim showModel = GetSelectedMetric() = QualityMetric.Vmaf
-        _modelRowStyle.Height = If(showModel, 56.0F, 0.0F)
+        '用零高度裁剪模型区，保留子控件的 LakeUI 绘制表面。
+        _modelRowStyle.Height = If(showModel, ModelRowHeight, 0.0F)
+        _settingsSectionRowStyle.Height = SettingsRowHeight + _modelRowStyle.Height
         _vmafModel.Enabled = showModel AndAlso Not _running
         _refreshModelsButton.Enabled = showModel AndAlso Not _running AndAlso Not _scanningModels
         _browseModelButton.Enabled = showModel AndAlso Not _running
@@ -507,23 +465,31 @@ Friend NotInheritable Class SampleEncodePanel
         _scanningModels = True
         _refreshModelsButton.Enabled = False
         _vmafModelStatus.ForeColor = ColorMuted
-        _vmafModelStatus.Text = "正在扫描当前 ffmpeg…"
-        Dim currentText = _vmafModel.Text
+        _vmafModelStatus.Text = "扫描中…"
+        _vmafModelStatus.ToolTipText = String.Empty
         Try
             Dim result = Await VmafModelScanner.ScanAsync(_lifetimeCancellation.Token, forceRefresh)
             If IsDisposed Then Return
+            Dim currentText = _vmafModel.Text
             _vmafModel.Items.Clear()
+            _vmafModel.Items.Add(VmafModelScanner.AutomaticModelOption)
             For Each model In result.Models
                 _vmafModel.Items.Add(model)
             Next
-            _vmafModel.SelectedIndex = -1
-            _vmafModel.Text = currentText
+            If String.IsNullOrWhiteSpace(currentText) OrElse
+               String.Equals(currentText.Trim(), VmafModelScanner.AutomaticModelOption, StringComparison.OrdinalIgnoreCase) Then
+                _vmafModel.SelectedIndex = 0
+            Else
+                _vmafModel.SelectedIndex = -1
+                _vmafModel.Text = currentText
+            End If
             If result.Models.Count > 0 Then
                 _vmafModelStatus.ForeColor = ColorSuccess
                 _vmafModelStatus.Text = $"发现 {result.Models.Count} 个 · {Path.GetFileName(result.FfmpegPath)}"
             Else
                 _vmafModelStatus.ForeColor = ColorWarning
-                _vmafModelStatus.Text = CompactMessage(result.ErrorMessage)
+                _vmafModelStatus.Text = "扫描无结果"
+                LayoutMetrics.SetFontSizedInfoTip(_vmafModelStatus, result.ErrorMessage)
             End If
         Catch ex As OperationCanceledException
         Finally
@@ -716,7 +682,7 @@ Friend NotInheritable Class SampleEncodePanel
             item.Row.SubItems(5).Text = FormatDuration(result.PredictedEncodeSeconds)
             SetTaskState(item, SampleTaskState.Completed)
 
-            Dim detail = $"预测完整编码：{PluginEnvironment.FormatBytes(result.PredictedEncodeSize)}"
+            Dim detail = $"预测视频流大小：{PluginEnvironment.FormatBytes(result.PredictedEncodeSize)}"
             If result.PredictedEncodeSeconds > 0 Then detail &= $" · {FormatDuration(result.PredictedEncodeSeconds)}"
             If result.PredictedEncodePercent > 0 Then detail &= $" · 输入大小的 {result.PredictedEncodePercent.ToString("0.##", CultureInfo.InvariantCulture)}%"
             SetBottomLine(item, detail, ColorMuted)
@@ -1040,6 +1006,7 @@ Friend NotInheritable Class SampleEncodePanel
         _running = value
         _startButton.Enabled = Not value
         _presetPath.Enabled = Not value
+        _browsePresetButton.Enabled = Not value
         _scoreMetric.Enabled = Not value
         _crf.Enabled = Not value
         _samples.Enabled = Not value
@@ -1370,27 +1337,12 @@ Friend NotInheritable Class SampleEncodePanel
         list.Columns.Add(New UltraDetailListView.ListColumn("状态", 80))
         list.Columns.Add(New UltraDetailListView.ListColumn("CRF", 56))
         list.Columns.Add(New UltraDetailListView.ListColumn("分数", 88))
-        list.Columns.Add(New UltraDetailListView.ListColumn("预测大小", 100))
+        list.Columns.Add(New UltraDetailListView.ListColumn("预测视频大小", 112))
         list.Columns.Add(New UltraDetailListView.ListColumn("预测耗时", 100))
-        Dim fitColumns As EventHandler = Sub(sender, e) LayoutMetrics.FitTaskColumns(list, {80, 56, 88, 100, 100})
+        Dim fitColumns As EventHandler = Sub(sender, e) LayoutMetrics.FitTaskColumns(list, {80, 56, 88, 112, 100}, minFileWidth:=112)
         AddHandler list.SizeChanged, fitColumns
         AddHandler list.DpiChangedAfterParent, fitColumns
         Return list
-    End Function
-
-    Private Shared Function CreateSectionHeading(title As String, description As String) As HtmlColorLabel
-        Return New HtmlColorLabel With {
-            .AutoScaleMode = AutoScaleMode.Inherit,
-            .Dock = DockStyle.Fill,
-            .Margin = Padding.Empty,
-            .Padding = Padding.Empty,
-            .BackColor1 = Color.Transparent,
-            .BorderSize = 0,
-            .ForeColor = ColorMuted,
-            .Text = $"<span style=""font-size:13; color:Silver"">{title}</span>" &
-                    If(String.IsNullOrEmpty(description), String.Empty, "   " & description),
-            .TextAlign = HtmlColorLabel.TextAlignEnum.MiddleLeft
-        }
     End Function
 
     Private Shared Function CreateFieldLabel(text As String) As HtmlColorLabel

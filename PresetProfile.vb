@@ -134,7 +134,12 @@ Public NotInheritable Class PresetProfile
         arguments.Add("1")
 
         AddSampleArguments(arguments, settings.Samples, settings.SampleDuration)
-        If settings.Thorough Then arguments.Add("--thorough")
+        If settings.ScoreTolerance.HasValue Then
+            Dim tolerance = settings.ScoreTolerance.Value
+            arguments.AddRange({"--score-tolerance", If(tolerance = 0, "0", tolerance.ToString("R", CultureInfo.InvariantCulture))})
+        ElseIf settings.Thorough Then
+            arguments.Add("--thorough")
+        End If
         If settings.Metric = QualityMetric.Vmaf Then AddVmafModelArgument(arguments, settings.VmafModel)
         AddJsonOutputArgument(arguments, jsonOutput)
         Return arguments
@@ -235,7 +240,9 @@ Public NotInheritable Class PresetProfile
     ''' </summary>
     Public Shared Function BuildVmafModelArgument(model As String) As String
         Dim value = If(model, String.Empty).Trim()
-        If value = "" Then Return String.Empty
+        If value = "" OrElse String.Equals(value, VmafModelScanner.AutomaticModelOption, StringComparison.OrdinalIgnoreCase) Then
+            Return String.Empty
+        End If
 
         Dim modelOption As String
         If value.StartsWith("model=", StringComparison.OrdinalIgnoreCase) Then
